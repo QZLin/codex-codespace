@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# codex 包装器：把 Codespaces Secret 转成 codex 的 provider 配置，再交给真正的 codex。
+# 真正的二进制装在 /opt/codex-cli 下、不在 PATH 里，因此不会递归调用到自己。
+set -euo pipefail
+
+real_codex=/opt/codex-cli/bin/codex
+case "${1:-}" in
+  --version|-V|--help|-h) exec "$real_codex" "$@" ;;
+esac
+
+for name in CODEX_BASE_URL CODEX_GATEWAY_TOKEN CODEX_MODEL; do
+  if [[ -z "${!name:-}" ]]; then
+    printf '缺少 %s。请添加当前仓库的 Codespaces Secret，再停止并重启 Codespace。\n' "$name" >&2
+    exit 1
+  fi
+done
+
+# Secret 里常被多带一个换行或首尾空格，先去掉首尾空白再校验。
+token="${CODEX_GATEWAY_TOKEN}"
+token="${token#"${token%%[![:space:]]*}"}"
+token="${token%"${token##*[![:space:]]}"}"
+
+if [[ "$token" =~ ^[Bb][Ee][Aa][Rr][Ee][Rr]([[:space:]]|$) ]]; then
+  printf 'CODEX_GATEWAY_TOKEN 不要带 "Bearer " 前缀，只填 Token 原值。\n' >&2
+  exit 1
+fi
+
+if [[ "$token" =~ [[:space:]] ]]; then
+  printf 'CODEX_GATEWAY_TOKEN 不能包含空白字符（是否多粘贴了一段内容？）。\n' >&2
+  exit 1
+fi
+
+# codex 通过 env_key 从自身环境读取 token；去空白后的值回写，避免沿用带换行的原值。
+export CODEX_GATEWAY_TOKEN="$token"
+
+settings="$(env -u CODEX_GATEWAY_TOKEN node <<'JS'
+function fail(message) {
+  console.error(message);
+  process.exit(1);
+}
+
+const raw = process.env.CODEX_BASE_URL.trim();
+let url;
+try {
+  url = new URL(raw);
+} catch {
+  fail("CODEX_BASE_URL 不是有效的 URL。");
+}
+
+const path = url.pathname.replace(/\/+$/, "");
+if (url.protocol !== "https:" || url.username || url.password ||
+    /[?#]/.test(raw) || /\/(?:responses|chat\/completions)$/i.test(path)) {
+  fail("CODEX_BASE_URL 请填 HTTPS API 根地址，不要附带接口路径、查询参数或凭据。");
+}
+
+const model = process.env.CODEX_MODEL.trim();
+if (!model || /[\x00-\x1f\x7f]/.test(model)) {
+  fail("CODEX_MODEL 请填单行模型 ID。");
+}
+
+console.log(JSON.stringify(url.origin + path));
+console.log(JSON.stringify(model));
+JS
+)"
+mapfile -t config <<< "$settings"
+
+# 说明：shell_environment_policy.ignore_default_excludes 默认已是 true（不套用默认排除规则），
+# 这里显式设为 false，让默认排除规则生效，避免 token 之类变量被暴露给模型执行的 shell 命令。
+exec "$real_codex" \
+  -c "model=${config[1]}" \
+  -c 'model_provider="codespace_gateway"' \
+  -c 'model_providers.codespace_gateway.name="Codespaces Gateway"' \
+  -c "model_providers.codespace_gateway.base_url=${config[0]}" \
+  -c 'model_providers.codespace_gateway.env_key="CODEX_GATEWAY_TOKEN"' \
+  -c 'model_providers.codespace_gateway.wire_api="responses"' \
+  -c 'model_providers.codespace_gateway.requires_openai_auth=false' \
+  -c 'model_providers.codespace_gateway.supports_websockets=false' \
+  -c 'shell_environment_policy.ignore_default_excludes=false' \
+  "$@"
