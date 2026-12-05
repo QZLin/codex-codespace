@@ -62,7 +62,13 @@
 
 ## 升级 Codex CLI
 
-改 `setup.sh` 里的 `CODEX_VERSION`（默认 `0.174.0`），然后重跑：
+默认安装 npm `latest` 标签对应的最新稳定版。升级时直接重跑安装脚本：
+
+```bash
+bash .devcontainer/setup.sh
+```
+
+需要指定版本时，可通过 `CODEX_VERSION` 覆盖：
 
 ```bash
 CODEX_VERSION=0.175.0 bash .devcontainer/setup.sh

@@ -3,7 +3,7 @@
 # 不用系统级 npm -g，避免依赖全局前缀的写权限，也不需要 sudo。
 set -euo pipefail
 
-CODEX_VERSION="${CODEX_VERSION:-0.174.0}"
+CODEX_VERSION="${CODEX_VERSION:-latest}"
 PREFIX="$HOME/.codex-cli"
 LOCAL_BIN="$HOME/.local/bin"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
