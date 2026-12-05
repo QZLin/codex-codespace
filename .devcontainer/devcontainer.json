@@ -1,6 +1,6 @@
 {
   "name": "Codex CLI — Custom Gateway",
-  "image": "mcr.microsoft.com/devcontainers/universal:2-linux",
+  "image": "mcr.microsoft.com/devcontainers/universal:2",
   "containerUser": "codespace",
   "remoteUser": "codespace",
   "containerEnv": {
