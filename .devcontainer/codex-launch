@@ -1,16 +1,26 @@
 #!/usr/bin/env bash
 # codex 包装器：把 Codespaces Secret 转成 codex 的 provider 配置，再交给真正的 codex。
-# 真正的二进制装在 /opt/codex-cli 下、不在 PATH 里，因此不会递归调用到自己。
+# 真正的二进制在 ~/.codex-cli/bin 下、不在 PATH 里，因此不会递归调用到自己。
 set -euo pipefail
 
-real_codex=/opt/codex-cli/bin/codex
+real_codex="${CODEX_REAL_BINARY:-$HOME/.codex-cli/bin/codex}"
+if [[ ! -x "$real_codex" ]]; then
+  printf '找不到 codex：%s\n先运行 bash .devcontainer/setup.sh，或 Rebuild Container。\n' "$real_codex" >&2
+  exit 1
+fi
+
 case "${1:-}" in
   --version|-V|--help|-h) exec "$real_codex" "$@" ;;
 esac
 
 for name in CODEX_BASE_URL CODEX_GATEWAY_TOKEN CODEX_MODEL; do
   if [[ -z "${!name:-}" ]]; then
-    printf '缺少 %s。请添加当前仓库的 Codespaces Secret，再停止并重启 Codespace。\n' "$name" >&2
+    case "$name" in
+      CODEX_GATEWAY_TOKEN)
+        printf '缺少 CODEX_GATEWAY_TOKEN。请在 GitHub 的 Codespaces Secret 里添加，再停止并重启 Codespace。\n' >&2 ;;
+      *)
+        printf '缺少 %s。请在 .devcontainer/devcontainer.json 的 containerEnv 里填写，再 Rebuild Container。\n' "$name" >&2 ;;
+    esac
     exit 1
   fi
 done

@@ -1,19 +1,16 @@
 {
   "name": "Codex CLI — Custom Gateway",
-  "build": {
-    "dockerfile": "Dockerfile",
-    "context": "."
+  "image": "mcr.microsoft.com/devcontainers/universal:2-linux",
+  "containerUser": "codespace",
+  "remoteUser": "codespace",
+  "containerEnv": {
+    "CODEX_BASE_URL": "",
+    "CODEX_MODEL": ""
   },
-  "remoteUser": "node",
   "secrets": {
-    "CODEX_BASE_URL": {
-      "description": "HTTPS API 根地址，例如 https://gateway.example.com/v1；不加 /responses"
-    },
     "CODEX_GATEWAY_TOKEN": {
       "description": "网关 Token 原值，不要加 Bearer 前缀"
-    },
-    "CODEX_MODEL": {
-      "description": "网关接受的完整模型 ID"
     }
-  }
+  },
+  "postCreateCommand": "bash .devcontainer/setup.sh"
 }
