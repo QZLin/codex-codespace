@@ -101,6 +101,7 @@ done <<< "$trust_settings"
 exec "$real_codex" \
   "${trust_args[@]}" \
   -c 'approval_policy="never"' \
+  -c 'sandbox_mode="danger-full-access"' \
   -c "model=${config[1]}" \
   -c 'model_provider="codespace_gateway"' \
   -c 'model_providers.codespace_gateway.name="Codespaces Gateway"' \

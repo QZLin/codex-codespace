@@ -41,7 +41,7 @@
 3. 等创建完成（`postCreateCommand` 会装一次 Codex，约十几秒）。
 4. 在终端里执行 `codex --version`。
 
-包装脚本默认信任 `/workspaces` 及其下的工作区目录，并设置 `approval_policy="never"`，执行命令时不弹出审批请求。沙箱仍按 Codex 配置生效；沙箱禁止的操作会直接失败。需要恢复按需审批时，可执行 `codex -a on-request`。
+包装脚本默认信任 `/workspaces` 及其下的工作区目录，并设置 `approval_policy="never"` 和 `sandbox_mode="danger-full-access"`：不弹出审批请求，不使用 Codex 内部沙箱，依靠 Codespaces 容器提供隔离。需要恢复工作区沙箱和按需审批时，可执行 `codex -s workspace-write -a on-request`。
 
 ## 关于 `image`
 
