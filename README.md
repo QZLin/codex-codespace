@@ -41,6 +41,8 @@
 3. 等创建完成（`postCreateCommand` 会装一次 Codex，约十几秒）。
 4. 在终端里执行 `codex --version`。
 
+包装脚本默认信任 `/workspaces` 及其下的工作区目录，并设置 `approval_policy="never"`，执行命令时不弹出审批请求。沙箱仍按 Codex 配置生效；沙箱禁止的操作会直接失败。需要恢复按需审批时，可执行 `codex -a on-request`。
+
 ## 关于 `image`
 
 `devcontainer.json` 里显式写了 `"image": "mcr.microsoft.com/devcontainers/universal:2-linux"`，就是 Codespaces 的默认镜像。**必须显式写**：如果只留 `name`/`secrets` 等元数据而不指定镜像，devcontainer CLI 会以 `No image information specified in devcontainer.json.` 失败。
