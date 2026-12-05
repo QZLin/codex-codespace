@@ -30,6 +30,11 @@ token="${CODEX_GATEWAY_TOKEN}"
 token="${token#"${token%%[![:space:]]*}"}"
 token="${token%"${token##*[![:space:]]}"}"
 
+if [[ -z "$token" ]]; then
+  printf 'CODEX_GATEWAY_TOKEN 去除首尾空白后为空，请填写 Token 原值。\n' >&2
+  exit 1
+fi
+
 if [[ "$token" =~ ^[Bb][Ee][Aa][Rr][Ee][Rr]([[:space:]]|$) ]]; then
   printf 'CODEX_GATEWAY_TOKEN 不要带 "Bearer " 前缀，只填 Token 原值。\n' >&2
   exit 1
