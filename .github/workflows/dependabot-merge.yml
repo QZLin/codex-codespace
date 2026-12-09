@@ -1,0 +1,50 @@
+name: Merge Dependabot Actions updates
+
+on:
+  workflow_run:
+    workflows: ['Build and release installer']
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: dependabot-merge-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.actor.login == 'dependabot[bot]' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      # Do not check out or execute PR code in this privileged workflow.
+      - name: Merge verified Actions update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERIFIED_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          prs="$(gh api "repos/$GH_REPO/commits/$VERIFIED_SHA/pulls" --paginate | \
+            jq -r --arg sha "$VERIFIED_SHA" --arg repo "$GH_REPO" \
+            '.[] | select(.state == "open" and .user.login == "dependabot[bot]" and .head.sha == $sha and .head.repo.full_name == $repo) | .number')"
+          while IFS= read -r pr; do
+            [[ -n "$pr" ]] || continue
+            files="$(gh api "repos/$GH_REPO/pulls/$pr/files" --paginate --jq '.[].filename')"
+            [[ -n "$files" ]] || continue
+            eligible=true
+            while IFS= read -r file; do
+              case "$file" in
+                .github/workflows/*.yml|.github/workflows/*.yaml|.github/actions/*) ;;
+                *) eligible=false ;;
+              esac
+            done <<< "$files"
+            if [[ "$eligible" == true ]]; then
+              gh pr merge "$pr" --squash --match-head-commit "$VERIFIED_SHA"
+            fi
+          done <<< "$prs"
