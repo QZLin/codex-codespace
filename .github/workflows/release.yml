@@ -5,7 +5,14 @@ on:
     branches: ['**']
     tags: ['*']
   pull_request:
+  release:
+    types: [published]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to build and publish (leave empty to build only)
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -15,6 +22,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ (inputs.tag || github.event.release.tag_name) && format('refs/tags/{0}', inputs.tag || github.event.release.tag_name) || github.ref }}
       - uses: actions/setup-python@v7
         with:
           python-version: '3.x'
@@ -36,19 +45,38 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: startsWith(github.ref, 'refs/tags/')
+    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.tag != '') || startsWith(github.ref, 'refs/tags/')
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    concurrency:
+      group: release-${{ inputs.tag || github.event.release.tag_name || github.ref_name }}
+      cancel-in-progress: false
     steps:
       - uses: actions/download-artifact@v8
         with:
           name: codex-codespace
           path: dist
-      - name: Publish GitHub release
+      - name: Check whether release already exists
+        id: existing
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: gh release create "$RELEASE_TAG" dist/codex-codespace.sh --verify-tag --generate-notes --title "$RELEASE_TAG"
+          RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name || github.ref_name }}
+        run: |
+          set -euo pipefail
+          existing="$(gh api "repos/$GH_REPO/releases" --paginate | jq -r --arg tag "$RELEASE_TAG" '.[] | select(.tag_name == $tag) | .id')"
+          if [[ -n "$existing" ]]; then
+            echo 'generate_notes=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'generate_notes=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Create or update GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.event.release.tag_name || github.ref_name }}
+          files: dist/codex-codespace.sh
+          fail_on_unmatched_files: true
+          overwrite_files: true
+          generate_release_notes: ${{ steps.existing.outputs.generate_notes }}

@@ -69,7 +69,11 @@ python3 scripts/build.py /tmp/codex-codespace.sh
 
 ## 自动发布
 
-分支推送、Pull Request 和手动触发 workflow 都会构建、验证并上传 `codex-codespace` artifact。推送任意 tag 后，构建验证通过才会自动创建同名 GitHub Release，并附带 `codex-codespace.sh` 和自动生成的发布说明。
+分支推送、Pull Request 和手动触发 workflow 都会构建、验证并上传 `codex-codespace` artifact。推送任意 tag 后，构建验证通过才会自动创建同名 GitHub Release，并附带 `codex-codespace.sh` 和自动生成的发布说明。若 Release 已存在，则更新附件，不再因重复创建而失败。
+
+在 GitHub 界面手动发布 Release（包括预发布，或将草稿发布）也会触发构建：检出该 Release 对应的 tag，验证通过后上传或替换同名脚本附件，保留已有标题和说明。tag 推送和手动发布同时触发时，同一 tag 的发布任务会串行执行。
+
+需要补发已有版本时，在 Actions 中选择 `Build and release installer` → `Run workflow`，从默认分支运行并在 `tag` 输入已有版本号。workflow 会使用该 tag 的源码构建并创建或更新对应 Release；不填写 `tag` 时保持仅构建行为（从 tag 运行则仍会发布该 tag）。
 
 提交并推送代码后，使用一个尚未发布的版本 tag，例如：
 
