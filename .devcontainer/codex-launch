@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# codex 包装器：把 Codespaces Secret 转成 codex 的 provider 配置，再交给真正的 codex。
-# 真正的二进制在 ~/.codex-cli/bin 下、不在 PATH 里，因此不会递归调用到自己。
-set -euo pipefail
+# codex-codespace managed launcher
+set -Eeuo pipefail
 
 real_codex="${CODEX_REAL_BINARY:-$HOME/.codex-cli/bin/codex}"
+config_dir="$HOME/.config/codex-codespace"
+
 if [[ ! -x "$real_codex" ]]; then
-  printf '找不到 codex：%s\n先运行 bash .devcontainer/setup.sh，或 Rebuild Container。\n' "$real_codex" >&2
+  printf 'Codex CLI not found: %s\nRun the codex-codespace installer again.\n' "$real_codex" >&2
   exit 1
 fi
 
@@ -13,91 +14,122 @@ case "${1:-}" in
   --version|-V|--help|-h) exec "$real_codex" "$@" ;;
 esac
 
-for name in CODEX_BASE_URL CODEX_GATEWAY_TOKEN CODEX_MODEL; do
-  if [[ -z "${!name:-}" ]]; then
-    case "$name" in
-      CODEX_GATEWAY_TOKEN)
-        printf '缺少 CODEX_GATEWAY_TOKEN。请在 GitHub 的 Codespaces Secret 里添加，再停止并重启 Codespace。\n' >&2 ;;
-      *)
-        printf '缺少 %s。请在 .devcontainer/devcontainer.json 的 containerEnv 里填写，再 Rebuild Container。\n' "$name" >&2 ;;
-    esac
+read_setting() {
+  local env_name="$1" file_name="$2" value
+  value="${!env_name:-}"
+  if [[ -z "$value" && -r "$config_dir/$file_name" ]]; then
+    value="$(cat "$config_dir/$file_name")"
+  fi
+  printf '%s' "$value"
+}
+
+trim() {
+  local value="$1"
+  value="${value#"${value%%[![:space:]]*}"}"
+  value="${value%"${value##*[![:space:]]}"}"
+  printf '%s' "$value"
+}
+
+# CODEX_CONF takes precedence and is parsed on every launch, so a Codespaces
+# Secret is picked up without writing its Token to the local filesystem.
+if [[ -n "${CODEX_CONF:-}" ]]; then
+  combined="$(trim "$CODEX_CONF")"
+  if [[ "$combined" != *@* ]]; then
+    printf 'Invalid CODEX_CONF format; expected model-id@token:gateway.example.com/v1.\n' >&2
+    exit 1
+  fi
+  model="${combined%%@*}"
+  remainder="${combined#*@}"
+  if [[ "$remainder" != *:* ]]; then
+    printf 'CODEX_CONF is missing the colon between the token and gateway URL.\n' >&2
+    exit 1
+  fi
+  token="${remainder%%:*}"
+  base_url="${remainder#*:}"
+  [[ "$base_url" == *://* ]] || base_url="https://${base_url}"
+else
+  base_url="$(read_setting CODEX_BASE_URL base_url)"
+  model="$(read_setting CODEX_MODEL model)"
+  token="$(read_setting CODEX_GATEWAY_TOKEN token)"
+fi
+unset CODEX_CONF
+
+for name in base_url model token; do
+  case "$name" in
+    base_url) value="$base_url"; env_name=CODEX_BASE_URL ;;
+    model) value="$model"; env_name=CODEX_MODEL ;;
+    token) value="$token"; env_name=CODEX_GATEWAY_TOKEN ;;
+  esac
+  if [[ -z "$value" ]]; then
+    printf 'Missing gateway setting: %s. Run the installer again or set the corresponding environment variable.\n' "$env_name" >&2
     exit 1
   fi
 done
 
-# Secret 里常被多带一个换行或首尾空格，先去掉首尾空白再校验。
-token="${CODEX_GATEWAY_TOKEN}"
-token="${token#"${token%%[![:space:]]*}"}"
-token="${token%"${token##*[![:space:]]}"}"
-
+base_url="$(trim "$base_url")"
+model="$(trim "$model")"
+token="$(trim "$token")"
 if [[ -z "$token" ]]; then
-  printf 'CODEX_GATEWAY_TOKEN 去除首尾空白后为空，请填写 Token 原值。\n' >&2
+  printf 'Gateway token is empty after trimming surrounding whitespace.\n' >&2
   exit 1
 fi
-
 if [[ "$token" =~ ^[Bb][Ee][Aa][Rr][Ee][Rr]([[:space:]]|$) ]]; then
-  printf 'CODEX_GATEWAY_TOKEN 不要带 "Bearer " 前缀，只填 Token 原值。\n' >&2
+  printf 'Gateway Do not include the "Bearer " prefix; provide the raw token only.\n' >&2
   exit 1
 fi
-
 if [[ "$token" =~ [[:space:]] ]]; then
-  printf 'CODEX_GATEWAY_TOKEN 不能包含空白字符（是否多粘贴了一段内容？）。\n' >&2
+  printf 'Gateway token must not contain whitespace.\n' >&2
   exit 1
 fi
-
-# codex 通过 env_key 从自身环境读取 token；去空白后的值回写，避免沿用带换行的原值。
 export CODEX_GATEWAY_TOKEN="$token"
 
-settings="$(env -u CODEX_GATEWAY_TOKEN node <<'JS'
+# Validate/normalize values and quote TOML strings safely for `codex -c`.
+settings="$(env -u CODEX_GATEWAY_TOKEN node - "$base_url" "$model" <<'NODE'
 function fail(message) {
   console.error(message);
   process.exit(1);
 }
-
-const raw = process.env.CODEX_BASE_URL.trim();
+const raw = process.argv[2].trim();
 let url;
 try {
   url = new URL(raw);
 } catch {
-  fail("CODEX_BASE_URL 不是有效的 URL。");
+  fail('CODEX_BASE_URL is not a valid URL.');
 }
-
-const path = url.pathname.replace(/\/+$/, "");
-if (url.protocol !== "https:" || url.username || url.password ||
+const path = url.pathname.replace(/\/+$/, '');
+if (url.protocol !== 'https:' || url.username || url.password ||
     /[?#]/.test(raw) || /\/(?:responses|chat\/completions)$/i.test(path)) {
-  fail("CODEX_BASE_URL 请填 HTTPS API 根地址，不要附带接口路径、查询参数或凭据。");
+  fail('CODEX_BASE_URL must be an HTTPS API root URL without an endpoint path, query string, or embedded credentials.');
 }
-
-const model = process.env.CODEX_MODEL.trim();
+const model = process.argv[3].trim();
 if (!model || /[\x00-\x1f\x7f]/.test(model)) {
-  fail("CODEX_MODEL 请填单行模型 ID。");
+  fail('CODEX_MODEL must be a single-line model ID.');
 }
-
 console.log(JSON.stringify(url.origin + path));
 console.log(JSON.stringify(model));
-JS
+NODE
 )"
 mapfile -t config <<< "$settings"
 
-# Codespaces 的工作区位于 /workspaces；逐个信任工作区根目录，兼容从子目录或 -C 启动。
-trust_settings="$(env -u CODEX_GATEWAY_TOKEN node <<'JS'
-const fs = require("node:fs");
-if (fs.existsSync("/workspaces")) {
-  const roots = ["/workspaces", ...fs.readdirSync("/workspaces", { withFileTypes: true })
+# Trust the Codespaces workspace root and each immediate project directory.
+# Pass the whole projects table as a TOML value: Codex's -c key-path parser
+# splits on dots and does not correctly handle quoted path segments.
+trust_settings="$(env -u CODEX_GATEWAY_TOKEN node <<'NODE'
+const fs = require('node:fs');
+if (fs.existsSync('/workspaces')) {
+  const roots = ['/workspaces', ...fs.readdirSync('/workspaces', { withFileTypes: true })
     .filter(entry => entry.isDirectory()).map(entry => `/workspaces/${entry.name}`)];
-  for (const root of roots) {
-    console.log(`projects.${JSON.stringify(fs.realpathSync(root))}.trust_level="trusted"`);
-  }
+  const entries = [...new Set(roots.map(root => fs.realpathSync(root)))]
+    .map(root => `${JSON.stringify(root)}={trust_level="trusted"}`);
+  if (entries.length > 0) console.log(`projects={${entries.join(',')}}`);
 }
-JS
+NODE
 )"
 trust_args=()
-while IFS= read -r setting; do
-  [[ -z "$setting" ]] || trust_args+=(-c "$setting")
-done <<< "$trust_settings"
+if [[ -n "$trust_settings" ]]; then
+  trust_args=(-c "$trust_settings")
+fi
 
-# 说明：shell_environment_policy.ignore_default_excludes 默认已是 true（不套用默认排除规则），
-# 这里显式设为 false，让默认排除规则生效，避免 token 之类变量被暴露给模型执行的 shell 命令。
 exec "$real_codex" \
   "${trust_args[@]}" \
   -c 'approval_policy="never"' \

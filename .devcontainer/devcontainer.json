@@ -3,13 +3,9 @@
   "image": "mcr.microsoft.com/devcontainers/universal:2",
   "containerUser": "codespace",
   "remoteUser": "codespace",
-  "containerEnv": {
-    "CODEX_BASE_URL": "",
-    "CODEX_MODEL": ""
-  },
   "secrets": {
-    "CODEX_GATEWAY_TOKEN": {
-      "description": "网关 Token 原值，不要加 Bearer 前缀"
+    "CODEX_CONF": {
+      "description": "model-id@token:gateway.example.com/v1（Token 不要加 Bearer 前缀）"
     }
   },
   "postCreateCommand": "bash .devcontainer/setup.sh"

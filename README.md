@@ -1,97 +1,118 @@
 # codex-codespace
 
-在 GitHub Codespaces 里运行 [Codex CLI](https://github.com/openai/codex)，走自建或第三方网关，而不使用官方 OpenAI 账号登录。
+在 GitHub Codespaces 的 Universal 镜像里运行 [Codex CLI](https://github.com/openai/codex)，通过自建或第三方网关使用，无需官方 OpenAI 账号登录。
 
-**不构建自定义镜像**：直接用 Codespaces 默认的 Universal 镜像，Codex CLI 在容器创建后由 `postCreateCommand` 装进用户目录。
-
-## 目录结构
-
-| 路径 | 作用 |
-| --- | --- |
-| `.devcontainer/devcontainer.json` | 指定镜像、非敏感配置（`containerEnv`）、Token（`secrets`）、生命周期脚本 |
-| `.devcontainer/setup.sh` | 容器创建后执行：装 Codex CLI、安装包装脚本（无 sudo） |
-| `.devcontainer/codex-launch` | 包装脚本，装到 `~/.local/bin/codex`，校验配置后注入 provider 参数再调用真正的 codex |
-
-真正的二进制在 `~/.codex-cli/bin/codex`，不在 `PATH` 上，所以包装脚本不会递归调用自己。
-
-## 配置
-
-三个变量里**只有 Token 是敏感信息**：
-
-| 变量 | 放哪 | 值 |
-| --- | --- | --- |
-| `CODEX_GATEWAY_TOKEN` | Codespaces Secret | Token 原值，不要加 `Bearer ` 前缀 |
-| `CODEX_BASE_URL` | `containerEnv` | 网关 HTTPS 根地址，例如 `https://gateway.example.com/v1` |
-| `CODEX_MODEL` | `containerEnv` | 网关接受的完整模型 ID |
-
-`containerEnv` 里两个键默认是空字符串，必须自己填。如果不想把网关地址提交进仓库，也可以删掉对应键、改加同名 Codespaces Secret——**二选一，不要同时用**。
+本地安装器和启动器以 [v1.1 发布脚本](https://github.com/QZLin/codex-codespace/releases/download/v1.1/codex-codespace.sh) 为基准。单脚本由仓库源码构建，不需要在运行时下载本仓库的其他文件。
 
 ## 使用
 
-1. 编辑 `.devcontainer/devcontainer.json`，填上两个值：
+在 GitHub **Settings → Secrets and variables → Codespaces** 中添加 `CODEX_CONF`，授权本仓库访问，格式为：
 
-   ```json
-   "containerEnv": {
-     "CODEX_BASE_URL": "https://gateway.example.com/v1",
-     "CODEX_MODEL": "your-model-id"
-   }
-   ```
+```text
+model-id@token:gateway.example.com/v1
+```
 
-2. 用本仓库创建 Codespace，并在 **Settings → Secrets and variables → Codespaces** 里添加 `CODEX_GATEWAY_TOKEN`（`secrets` 会提示）。
-3. 等创建完成（`postCreateCommand` 会装一次 Codex，约十几秒）。
-4. 在终端里执行 `codex --version`。
+URL 默认使用 HTTPS，也可以填写完整的 `https://gateway.example.com/v1`。Token 只填原值，不加 `Bearer ` 前缀。`CODEX_CONF` 优先于其他配置，并在每次启动时解析，不保存到配置文件。
 
-包装脚本默认信任 `/workspaces` 及其下的工作区目录，并设置 `approval_policy="never"` 和 `sandbox_mode="danger-full-access"`：不弹出审批请求，不使用 Codex 内部沙箱，依靠 Codespaces 容器提供隔离。需要恢复工作区沙箱和按需审批时，可执行 `codex -s workspace-write -a on-request`。
+用本仓库创建 Codespace，`postCreateCommand` 自动安装 Codex CLI；创建完成后运行：
 
-## 关于 `image`
+```bash
+codex --version
+codex
+```
 
-`devcontainer.json` 里显式写了 `"image": "mcr.microsoft.com/devcontainers/universal:2-linux"`，就是 Codespaces 的默认镜像。**必须显式写**：如果只留 `name`/`secrets` 等元数据而不指定镜像，devcontainer CLI 会以 `No image information specified in devcontainer.json.` 失败。
+已有 Codespace 可下载最新发布的单脚本进行安装：
 
-选择 `2-linux` 这个 tag 是为了命中 Codespaces 侧的镜像缓存。该镜像压缩后约 3.6 GiB，如果所在区域没有缓存，首次拉取会比构建一个 3 行的 Dockerfile 慢得多——这是本方案的主要代价。
+```bash
+curl -fL https://github.com/QZLin/codex-codespace/releases/latest/download/codex-codespace.sh -o /tmp/codex-codespace.sh
+bash /tmp/codex-codespace.sh
+```
 
-镜像自带的 `PATH` 已包含 `/home/codespace/.local/bin` 和 nvm 的 node，所以包装脚本装到 `~/.local/bin/codex` 后无需改任何 profile 就能直接用；`setup.sh` 里那条 `.bashrc` 兜底只在极少数 PATH 不含该目录时才触发（幂等，不会重复写入）。
+没有设置 `CODEX_CONF` 时，安装器按顺序使用单独的环境变量、已有配置文件、终端交互输入：
 
-## 取舍
+| 环境变量 | 配置文件 | 内容 |
+| --- | --- | --- |
+| `CODEX_BASE_URL` | `~/.config/codex-codespace/base_url` | HTTPS API 根地址，例如 `https://gateway.example.com/v1` |
+| `CODEX_MODEL` | `~/.config/codex-codespace/model` | 完整模型 ID |
+| `CODEX_GATEWAY_TOKEN` | `~/.config/codex-codespace/token` | Token 原值 |
 
-| 优点 | 代价 |
+只有交互输入的值会保存到本地，配置目录权限为 `0700`，保存的文件权限为 `0600`。非交互安装（例如 `postCreateCommand`）须预先提供 `CODEX_CONF` 或全部三个单独配置，或者已有配置文件。
+
+## 源码和构建
+
+| 路径 | 作用 |
 | --- | --- |
-| 零 Docker 构建，启动路径短，没有 Dockerfile / 镜像 tag / BuildKit 问题 | 依赖 Universal 镜像，体积大；区域无缓存时首次拉取慢 |
-| 逻辑全在 `setup.sh`，改完可直接重跑，不用 Rebuild | 每次**新建** Codespace 都要 `npm install` 一遍（网络相关） |
-| 不需要 sudo、不污染系统目录 | `postCreateCommand` 只在创建时跑；停止再启动不会重装，但已装的包会保留 |
-| Token 仍由 Codespaces 注入，与是否构建无关 | 安装失败只体现在创建日志里，不如构建期校验显眼 |
+| `.devcontainer/devcontainer.json` | Universal 镜像、Secret 提示和安装生命周期命令 |
+| `.devcontainer/setup.sh` | 安装器：校验配置、安装 Codex、复制启动器 |
+| `.devcontainer/codex-launch` | 启动器：读取网关配置，传递 provider 和工作区信任参数 |
+| `scripts/build.py` | 把启动器内嵌到安装器，生成独立单脚本 |
+| `.github/workflows/release.yml` | 构建、验证、上传产物，并在推送 tag 后自动发布 |
+| `tests/test_installer.py` | 使用模拟 npm/Codex 验证安装和配置传递 |
+
+安装到 `~/.codex-cli/bin/codex` 的是真正的 CLI；`~/.local/bin/codex` 是启动器，不会递归调用自己。安装器会备份已有的非本项目启动器，并在需要时给 `~/.bashrc` 添加 PATH。
+
+本地构建需要 Python 3，验证还需要 Bash 和 Node.js：
+
+```bash
+python3 scripts/build.py
+bash -n dist/codex-codespace.sh
+python3 -m unittest discover -s tests -v
+```
+
+产物为 `dist/codex-codespace.sh`，可复制到其他 Codespace 独立运行。也可指定输出位置：
+
+```bash
+python3 scripts/build.py /tmp/codex-codespace.sh
+```
+
+修改安装器或启动器源码后重新构建即可，不要直接修改生成的产物。
+
+## 自动发布
+
+分支推送、Pull Request 和手动触发 workflow 都会构建、验证并上传 `codex-codespace` artifact。推送任意 tag 后，构建验证通过才会自动创建同名 GitHub Release，并附带 `codex-codespace.sh` 和自动生成的发布说明。
+
+提交并推送代码后，使用一个尚未发布的版本 tag，例如：
+
+```bash
+git tag v1.2
+git push origin v1.2
+```
+
+只在本地创建 tag 不会触发 GitHub Actions，必须推送到 GitHub。发布任务使用内置的 `GITHUB_TOKEN`，不需要额外添加发布 Secret。仓库需要启用 GitHub Actions，并允许发布任务使用 `contents: write` 权限。
+
+## Actions 依赖更新
+
+Dependabot 每周检查 GitHub Actions 版本，并将更新合并到一个 PR（包括主版本更新）。`Build and release installer` 验证成功后，自动合并 workflow 会再次确认 PR 作者是 Dependabot、修改范围仅为 Actions 文件、当前提交仍是已验证的提交，再以 squash 方式合并。
+
+自动合并使用内置 `GITHUB_TOKEN`，不需要 PAT 或开启仓库的 Allow auto-merge 设置；仓库规则仍然生效，不会绕过必需检查或审批。仓库须允许 squash merge，并允许 workflow 使用 `contents: write` 和 `pull-requests: write` 权限。两个 workflow 需先进入默认分支才能生效。
 
 ## 升级 Codex CLI
 
-默认安装 npm `latest` 标签对应的最新稳定版。升级时直接重跑安装脚本：
+默认安装 npm `latest` 对应的版本。重跑安装器即可升级，也可指定版本：
 
 ```bash
 bash .devcontainer/setup.sh
-```
-
-需要指定版本时，可通过 `CODEX_VERSION` 覆盖：
-
-```bash
 CODEX_VERSION=0.175.0 bash .devcontainer/setup.sh
 ```
 
-## 沙箱说明
+## 默认运行设置
 
-容器内 Codex 的 Linux 沙箱依赖 landlock，在某些 Docker 默认 seccomp 配置下会被拦截。如果 `codex` 提示沙箱不可用，可在 `devcontainer.json` 里加：
+启动器信任 `/workspaces` 及其下的直接子项目目录，并设置 `approval_policy="never"` 和 `sandbox_mode="danger-full-access"`，依靠 Codespaces 容器提供隔离。需要工作区沙箱和按需审批时执行：
 
-```json
-"runArgs": ["--security-opt", "seccomp=unconfined"]
+```bash
+codex -s workspace-write -a on-request
 ```
+
+镜像使用 `mcr.microsoft.com/devcontainers/universal:2`，无需构建自定义 Docker 镜像。若运行工作区沙箱时提示 landlock/seccomp 不可用，可在 `devcontainer.json` 中添加 `"runArgs": ["--security-opt", "seccomp=unconfined"]` 并重建容器。
 
 ## 排错
 
-| 现象 | 原因 |
+| 现象 | 处理 |
 | --- | --- |
-| `找不到 codex：/home/codespace/.codex-cli/bin/codex` | `postCreateCommand` 没跑或失败，手动 `bash .devcontainer/setup.sh` |
-| `缺少 CODEX_BASE_URL / CODEX_MODEL` | `containerEnv` 里还是空字符串，改完需 Rebuild |
-| `缺少 CODEX_GATEWAY_TOKEN` | Secret 没配，或配完没重启 Codespace |
-| `不要带 "Bearer " 前缀` | Token 里粘贴了 `Bearer ` |
-| `不能包含空白字符` | Token 里混入了空格或换行 |
-| `请填 HTTPS API 根地址` | 地址用了 http，或带上了接口路径 / 查询参数 |
-| 401 / 403 | Token 失效或无该模型权限 |
-| 404 且路径以 `/responses` 结尾 | 网关只实现了 chat completions |
-| 创建时 `No image information specified` | `devcontainer.json` 里没写 `image` |
+| 缺少配置且无法交互输入 | 设置 Codespaces Secret，或在终端手动运行安装器 |
+| Secret 修改后未生效 | 停止并重新启动 Codespace |
+| Token 校验失败 | 去除 `Bearer ` 前缀，检查内部空白字符 |
+| URL 校验失败 | 使用 HTTPS API 根地址，不含接口路径、查询参数或凭据 |
+| 找不到 Codex CLI | 检查安装日志，重跑安装器 |
+| 401 / 403 | 检查 Token 是否有效、是否具有模型权限 |
+| 404 且路径以 `/responses` 结尾 | 确认网关支持 Responses API |
