@@ -119,7 +119,9 @@ python3 scripts/build.py /tmp/codex-codespace.sh
 
 ## 自动发布
 
-每次 push（所有分支和 tag）、Pull Request 和手动触发 workflow 都会构建、执行真实 Codex 安装及无 API key 启动测试，成功后上传 `codex-codespace` artifact。推送任意 tag 后，构建验证通过才会自动创建同名 GitHub Release，并附带 `codex-codespace.sh` 和自动生成的发布说明。若 Release 已存在，则更新附件，不再因重复创建而失败。
+每次 push（所有分支和 tag）、Pull Request 和手动触发 workflow 都会构建、执行真实 Codex 安装及无 API key 启动测试，成功后上传 `codex-codespace` artifact。分支 push 和 Pull Request 始终执行测试。tag、Release 发布及指定 tag 的手动构建会按实际检出的 commit SHA 查询同一 workflow 的成功记录；已有成功记录时复用测试结果，仅重新构建、检查脚本语法并上传产物。同一提交的较早任务仍在运行时最多等待 60 秒；无成功记录、等待超时或查询失败时执行完整测试。复用来源链接会写入 Actions 摘要。
+
+推送任意 tag 后，构建验证通过才会自动创建同名 GitHub Release，并附带 `codex-codespace.sh` 和自动生成的发布说明。若 Release 已存在，则更新附件，不再因重复创建而失败。
 
 在 GitHub 界面手动发布 Release（包括预发布，或将草稿发布）也会触发构建：检出该 Release 对应的 tag，验证通过后上传或替换同名脚本附件，保留已有标题和说明。tag 推送和手动发布同时触发时，同一 tag 的发布任务会串行执行。
 

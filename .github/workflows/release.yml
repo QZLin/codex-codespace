@@ -20,6 +20,9 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v7
         with:
@@ -37,7 +40,14 @@ jobs:
           bash -n .devcontainer/setup.sh
           bash -n .devcontainer/codex-launch
           bash -n dist/codex-codespace.sh
+      - name: Reuse successful tests for the release commit
+        id: tests
+        if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.tag != '') || startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/reuse_tests.py
       - name: Install and test real Codex without API credentials
+        if: steps.tests.outputs.reused != 'true'
         timeout-minutes: 15
         run: python3 -m unittest discover -s tests -v
       - uses: actions/upload-artifact@v7
