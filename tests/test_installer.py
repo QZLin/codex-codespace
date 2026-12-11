@@ -25,7 +25,7 @@ mkdir -p "$HOME/.codex-cli/bin"
 cat > "$HOME/.codex-cli/bin/codex" <<'MOCK'
 #!/usr/bin/env python3
 import json, os, sys
-print(json.dumps({"args": sys.argv[1:], "token": os.environ.get("CODEX_GATEWAY_TOKEN"), "conf": os.environ.get("CODEX_CONF")}))
+print(json.dumps({"args": sys.argv[1:], "token": os.environ.get("CODEX_GATEWAY_TOKEN"), "conf": os.environ.get("CODEX_CONF"), "git_env": {key: os.environ.get(key) for key in ("GITHUB_TOKEN", "GH_TOKEN", "SSH_AUTH_SOCK", "GIT_ASKPASS", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0")}}))
 MOCK
 chmod +x "$HOME/.codex-cli/bin/codex"
 ''')
@@ -58,6 +58,37 @@ chmod +x "$HOME/.codex-cli/bin/codex"
                 self.assertIn('model="test-model"', output["args"])
                 self.assertIn('model_providers.codespace_gateway.base_url="https://gateway.example.com/v1"', output["args"])
                 self.assertEqual(output["args"][-2:], ["exec", "hello"])
+
+    def test_both_installers_preserve_git_authentication_environment_and_shell_policy(self):
+        git_env = {
+            "GITHUB_TOKEN": "test-github-token",
+            "GH_TOKEN": "test-gh-token",
+            "SSH_AUTH_SOCK": "/tmp/test-agent.sock",
+            "GIT_ASKPASS": "/tmp/test-askpass",
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "credential.helper",
+            "GIT_CONFIG_VALUE_0": "test-helper",
+        }
+        conf = "test-model@test-token:gateway.example.com/v1"
+        for script in (ROOT / ".devcontainer/setup.sh", self.bundle):
+            with self.subTest(script=str(script)):
+                result = self.install(script, CODEX_CONF=conf)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                result = self.launch(CODEX_CONF=conf, **git_env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                output = json.loads(result.stdout)
+                self.assertEqual(output["git_env"], git_env)
+                settings = {}
+                args = output["args"]
+                for index, arg in enumerate(args[:-1]):
+                    if arg == "-c":
+                        key, value = args[index + 1].split("=", 1)
+                        settings[key] = value
+                self.assertEqual(settings["shell_environment_policy.inherit"], '"all"')
+                self.assertEqual(settings["shell_environment_policy.ignore_default_excludes"], "true")
+                self.assertEqual(settings["shell_environment_policy.exclude"], '["CODEX_GATEWAY_TOKEN"]')
+                self.assertEqual(output["token"], "test-token")
+                self.assertIsNone(output["conf"])
 
     def test_legacy_configuration_files_and_environment_override(self):
         config = self.home / ".config/codex-codespace"

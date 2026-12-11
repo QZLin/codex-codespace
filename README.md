@@ -107,6 +107,8 @@ CODEX_VERSION=0.175.0 bash .devcontainer/setup.sh
 codex -s workspace-write -a on-request
 ```
 
+Codex 中的 shell 继承启动环境，关闭默认的 Token/Secret 名称过滤，使 `GITHUB_TOKEN`、`GH_TOKEN`、Git 凭据和 SSH 相关变量可以正常用于 `git push`、`gh` 等命令。仅显式排除网关认证变量 `CODEX_GATEWAY_TOKEN`；`CODEX_CONF` 在启动器解析后移除。更新已有安装可在仓库中运行 `bash .devcontainer/setup.sh`，然后退出并重新启动 Codex。
+
 镜像使用 `mcr.microsoft.com/devcontainers/universal:2`，无需构建自定义 Docker 镜像。若运行工作区沙箱时提示 landlock/seccomp 不可用，可在 `devcontainer.json` 中添加 `"runArgs": ["--security-opt", "seccomp=unconfined"]` 并重建容器。
 
 ## 排错

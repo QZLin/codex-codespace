@@ -142,5 +142,7 @@ exec "$real_codex" \
   -c 'model_providers.codespace_gateway.wire_api="responses"' \
   -c 'model_providers.codespace_gateway.requires_openai_auth=false' \
   -c 'model_providers.codespace_gateway.supports_websockets=false' \
-  -c 'shell_environment_policy.ignore_default_excludes=false' \
+  -c 'shell_environment_policy.inherit="all"' \
+  -c 'shell_environment_policy.ignore_default_excludes=true' \
+  -c 'shell_environment_policy.exclude=["CODEX_GATEWAY_TOKEN"]' \
   "$@"
