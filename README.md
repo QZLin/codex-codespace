@@ -4,32 +4,33 @@
 
 ## 使用
 
+### 配置
 在 GitHub **Settings → Secrets and variables → Codespaces** 中添加 `CODEX_CONF`，授权欲使用codespace的仓库访问，格式为：
-
 ```text
 model-id@token:gateway.example.com/v1
 ```
-或在运行脚本前
+或在运行安装脚本前
 ```bash
 export CODEX_CONF="modelname-v1.1-alpha@sk-xxx:example.com/v1"
 ```
 
-URL 默认使用 HTTPS，也可以填写完整的 `https://gateway.example.com/v1`。Token 只填原值，不加 `Bearer ` 前缀。`CODEX_CONF` 优先于其他配置，并在每次启动时解析，不保存到配置文件。
-方法1: 在目标仓库添加本仓库`.devcontainer`的内容后创建Codespace，`postCreateCommand` 自动安装 Codex CLI；创建完成后运行：
+URL默认使用 HTTPS，也可以填写完整的`https://gateway.example.com/v1`,Token只填不加`Bearer `前缀的原值,`CODEX_CONF`优先于其他配置
 
+### 方法1
+在目标仓库添加本仓库`.devcontainer`的内容后创建Codespace，`postCreateCommand` 自动安装 Codex CLI；创建完成后运行：
 ```bash
 codex --version
 codex
 ```
 
-方法2: 直接在目标仓库已有 Codespace 可下载最新发布的单脚本进行安装：
-
+### 方法2
+直接在目标仓库使用最新发布的单脚本进行安装：
 ```bash
 curl -LsSf https://github.com/QZLin/codex-codespace/releases/latest/download/codex-codespace.sh | bash
 ```
 
 
-### 网关配置
+### 分项配置
 
 没有设置 `CODEX_CONF` 时，安装器按顺序使用单独的环境变量、已有配置文件、终端交互输入：
 
@@ -43,7 +44,7 @@ curl -LsSf https://github.com/QZLin/codex-codespace/releases/latest/download/cod
 
 ### OpenAI 官方模式
 
-安装前设置 `CODEX_OPENAI=true`，即可使用 OpenAI 官方 provider。此模式忽略 `CODEX_CONF` 中的站点及 `CODEX_BASE_URL`、`OPENAI_BASE_URL`，跳过网关地址校验和缺参提示；模型和 API key 均可省略。仅值为 `true` 时启用，未设置或设置为其他值时使用网关模式。
+安装前设置 `CODEX_OPENAI=true`，即可使用 OpenAI 官方 provider。此模式忽略 `CODEX_CONF` 中的站点及 `CODEX_BASE_URL`、`OPENAI_BASE_URL`，跳过网关地址校验和缺参提示；模型和 API key 均可省略。
 
 使用 Codex 自身的官方认证配置时，无需提供 `CODEX_CONF`：
 
@@ -54,7 +55,7 @@ codex login
 codex
 ```
 
-如果之前设置过网关的 `CODEX_CONF`、`CODEX_MODEL`、`CODEX_GATEWAY_TOKEN`，或保存过模型、Token 配置文件，请清除不再使用的配置；官方模式仍会读取其中的模型和 API key。
+如果之前设置过网关的 `CODEX_CONF`、`CODEX_MODEL`、`CODEX_GATEWAY_TOKEN`，或保存过模型、Token 配置文件，请清除不再使用的配置,仍会读取其中的模型和 API key。
 
 使用 API key 并指定模型时：
 
