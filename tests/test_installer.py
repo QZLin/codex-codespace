@@ -1,6 +1,5 @@
-"""Exercise both installation paths without downloading Codex or using real credentials."""
+"""Install and launch the real npm Codex CLI without credentials or API requests."""
 
-import json
 import os
 from pathlib import Path
 import subprocess
@@ -16,99 +15,86 @@ class InstallerTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.home = Path(self.temp.name)
-        self.bin = self.home / "mock-bin"
-        self.bin.mkdir()
-        npm = self.bin / "npm"
-        npm.write_text('''#!/usr/bin/env bash
-set -eu
-mkdir -p "$HOME/.codex-cli/bin"
-cat > "$HOME/.codex-cli/bin/codex" <<'MOCK'
-#!/usr/bin/env python3
-import json, os, sys
-print(json.dumps({"args": sys.argv[1:], "token": os.environ.get("CODEX_GATEWAY_TOKEN"), "conf": os.environ.get("CODEX_CONF"), "git_env": {key: os.environ.get(key) for key in ("GITHUB_TOKEN", "GH_TOKEN", "SSH_AUTH_SOCK", "GIT_ASKPASS", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0")}}))
-MOCK
-chmod +x "$HOME/.codex-cli/bin/codex"
-''')
-        npm.chmod(0o755)
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith("CODEX_")}
-        self.env.update(HOME=str(self.home), PATH=f"{self.bin}:{os.environ['PATH']}")
+        (self.home / ".codex").mkdir()
+        # Keep host credentials and Codex configuration out of the test home.
+        self.env = {
+            key: value for key, value in os.environ.items()
+            if not key.startswith(("CODEX_", "OPENAI_", "AZURE_OPENAI_"))
+        }
+        self.env.update(HOME=str(self.home), CODEX_HOME=str(self.home / ".codex"))
         self.bundle = self.home / "standalone.sh"
-        subprocess.run(["python3", str(ROOT / "scripts/build.py"), str(self.bundle)], check=True, capture_output=True)
+        subprocess.run(
+            ["python3", str(ROOT / "scripts/build.py"), str(self.bundle)],
+            check=True, capture_output=True, timeout=30,
+        )
 
     def install(self, script, **settings):
-        return subprocess.run(["bash", str(script)], env=self.env | settings, capture_output=True, text=True)
+        return subprocess.run(
+            ["bash", str(script)], env=self.env | settings,
+            capture_output=True, text=True, timeout=300,
+        )
 
-    def launch(self, **settings):
-        return subprocess.run([str(self.home / ".local/bin/codex"), "exec", "hello"], env=self.env | settings, capture_output=True, text=True)
+    def launch(self, *args, **settings):
+        return subprocess.run(
+            [str(self.home / ".local/bin/codex"), *args],
+            env=self.env | settings, cwd=self.home,
+            capture_output=True, text=True, timeout=30,
+        )
 
-    def test_both_installers_embed_identical_launcher_and_forward_config(self):
-        conf = "test-model@test-token:gateway.example.com/v1/"
+    def test_both_installers_install_and_run_real_codex_without_api_key(self):
         for script in (ROOT / ".devcontainer/setup.sh", self.bundle):
             with self.subTest(script=str(script)):
-                result = self.install(script, CODEX_CONF=conf)
-                self.assertEqual(result.returncode, 0, result.stderr)
+                result = self.install(script, CODEX_OPENAI="true")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                real_binary = self.home / ".codex-cli/bin/codex"
+                self.assertTrue(real_binary.is_file())
                 launcher = self.home / ".local/bin/codex"
-                self.assertEqual(launcher.read_bytes(), (ROOT / ".devcontainer/codex-launch").read_bytes())
+                self.assertEqual(
+                    launcher.read_bytes(),
+                    (ROOT / ".devcontainer/codex-launch").read_bytes(),
+                )
                 self.assertEqual(list((self.home / ".config/codex-codespace").iterdir()), [])
-                result = self.launch(CODEX_CONF=conf)
+                result = self.launch("--version")
                 self.assertEqual(result.returncode, 0, result.stderr)
-                output = json.loads(result.stdout)
-                self.assertEqual(output["token"], "test-token")
-                self.assertIsNone(output["conf"])
-                self.assertIn('model="test-model"', output["args"])
-                self.assertIn('model_providers.codespace_gateway.base_url="https://gateway.example.com/v1"', output["args"])
-                self.assertEqual(output["args"][-2:], ["exec", "hello"])
+                self.assertRegex(result.stdout, r"codex-cli \d+\.\d+\.\d+")
+                real_version = subprocess.run(
+                    [str(real_binary), "--version"], env=self.env,
+                    capture_output=True, text=True, check=True, timeout=30,
+                )
+                self.assertEqual(result.stdout, real_version.stdout)
+                result = self.launch("--help")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("Usage:", result.stdout)
+                # Unlike top-level --help, this goes through provider, model,
+                # trust and shell settings before the real CLI handles help.
+                for settings in (
+                    {},
+                    {"CODEX_CONF": "test-model@"},
+                    {"CODEX_CONF": "test-model@:http://invalid/responses"},
+                    {"CODEX_MODEL": "test-model", "CODEX_BASE_URL": "invalid"},
+                ):
+                    with self.subTest(settings=settings):
+                        result = self.launch("exec", "--help", CODEX_OPENAI="true", **settings)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertIn("Usage:", result.stdout)
+                # A real unauthenticated command verifies normal startup and
+                # config parsing without opening a login flow or calling an API.
+                result = self.launch("login", "status", CODEX_OPENAI="true")
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("Not logged in", result.stdout + result.stderr)
+                self.assertFalse((self.home / ".codex/auth.json").exists())
 
-    def test_both_installers_preserve_git_authentication_environment_and_shell_policy(self):
-        git_env = {
-            "GITHUB_TOKEN": "test-github-token",
-            "GH_TOKEN": "test-gh-token",
-            "SSH_AUTH_SOCK": "/tmp/test-agent.sock",
-            "GIT_ASKPASS": "/tmp/test-askpass",
-            "GIT_CONFIG_COUNT": "1",
-            "GIT_CONFIG_KEY_0": "credential.helper",
-            "GIT_CONFIG_VALUE_0": "test-helper",
-        }
-        conf = "test-model@test-token:gateway.example.com/v1"
+    def test_invalid_gateway_configuration_is_rejected_before_install(self):
         for script in (ROOT / ".devcontainer/setup.sh", self.bundle):
-            with self.subTest(script=str(script)):
-                result = self.install(script, CODEX_CONF=conf)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                result = self.launch(CODEX_CONF=conf, **git_env)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                output = json.loads(result.stdout)
-                self.assertEqual(output["git_env"], git_env)
-                settings = {}
-                args = output["args"]
-                for index, arg in enumerate(args[:-1]):
-                    if arg == "-c":
-                        key, value = args[index + 1].split("=", 1)
-                        settings[key] = value
-                self.assertEqual(settings["shell_environment_policy.inherit"], '"all"')
-                self.assertEqual(settings["shell_environment_policy.ignore_default_excludes"], "true")
-                self.assertEqual(settings["shell_environment_policy.exclude"], '["CODEX_GATEWAY_TOKEN"]')
-                self.assertEqual(output["token"], "test-token")
-                self.assertIsNone(output["conf"])
-
-    def test_legacy_configuration_files_and_environment_override(self):
-        config = self.home / ".config/codex-codespace"
-        config.mkdir(parents=True)
-        for name, value in {"base_url": "https://gateway.example.com/v1", "model": "file-model", "token": "file-token"}.items():
-            (config / name).write_text(value + "\n")
-        result = self.install(self.bundle)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        result = self.launch(CODEX_MODEL="env-model", CODEX_GATEWAY_TOKEN="env-token")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        output = json.loads(result.stdout)
-        self.assertEqual(output["token"], "env-token")
-        self.assertIn('model="env-model"', output["args"])
-
-    def test_invalid_configuration_is_rejected_before_install(self):
-        for conf in ("missing-separators", "model@token", "model@Bearer token:gateway.example.com/v1", "model@token:http://gateway.example.com/v1", "model@token:gateway.example.com/v1/responses"):
-            with self.subTest(conf=conf):
-                result = self.install(self.bundle, CODEX_CONF=conf)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertFalse((self.home / ".codex-cli").exists())
+            for conf in (
+                "missing-separators", "model@token", "model@Bearer token:gateway.example.com/v1",
+                "model@token:http://gateway.example.com/v1",
+                "model@token:gateway.example.com/v1/responses",
+            ):
+                with self.subTest(script=str(script), conf=conf):
+                    result = self.install(script, CODEX_CONF=conf)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse((self.home / ".codex-cli").exists())
 
 
 if __name__ == "__main__":

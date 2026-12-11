@@ -30,6 +30,33 @@ trim() {
   printf '%s' "$value"
 }
 
+# Official mode accepts partial configuration and ignores gateway URLs.
+if [[ "${CODEX_OPENAI:-}" == true ]]; then
+  model="$(read_setting CODEX_MODEL model)"
+  token="$(read_setting CODEX_GATEWAY_TOKEN token)"
+  if [[ -n "${CODEX_CONF:-}" ]]; then
+    combined="$(trim "$CODEX_CONF")"
+    model="${combined%%@*}"
+    token=''
+    if [[ "$combined" == *@* ]]; then
+      remainder="${combined#*@}"
+      token="${remainder%%:*}"
+    fi
+  fi
+  model="$(trim "$model")"
+  token="$(trim "$token")"
+  provider_args=(-c 'model_provider="openai"')
+  if [[ -n "$model" ]]; then
+    quoted_model="$(node -e 'console.log(JSON.stringify(process.argv[1]))' "$model")"
+    provider_args+=(-c "model=$quoted_model")
+  fi
+  if [[ -n "$token" ]]; then
+    export CODEX_GATEWAY_TOKEN="$token"
+    provider_args+=(-c 'model_providers.openai.env_key="CODEX_GATEWAY_TOKEN"'
+      -c 'model_providers.openai.requires_openai_auth=false')
+  fi
+  unset CODEX_CONF OPENAI_BASE_URL
+else
 # CODEX_CONF takes precedence and is parsed on every launch, so a Codespaces
 # Secret is picked up without writing its Token to the local filesystem.
 if [[ -n "${CODEX_CONF:-}" ]]; then
@@ -111,6 +138,18 @@ NODE
 )"
 mapfile -t config <<< "$settings"
 
+provider_args=(
+  -c "model=${config[1]}"
+  -c 'model_provider="codespace_gateway"'
+  -c 'model_providers.codespace_gateway.name="Codespaces Gateway"'
+  -c "model_providers.codespace_gateway.base_url=${config[0]}"
+  -c 'model_providers.codespace_gateway.env_key="CODEX_GATEWAY_TOKEN"'
+  -c 'model_providers.codespace_gateway.wire_api="responses"'
+  -c 'model_providers.codespace_gateway.requires_openai_auth=false'
+  -c 'model_providers.codespace_gateway.supports_websockets=false'
+)
+fi
+
 # Trust the Codespaces workspace root and each immediate project directory.
 # Pass the whole projects table as a TOML value: Codex's -c key-path parser
 # splits on dots and does not correctly handle quoted path segments.
@@ -134,14 +173,7 @@ exec "$real_codex" \
   "${trust_args[@]}" \
   -c 'approval_policy="never"' \
   -c 'sandbox_mode="danger-full-access"' \
-  -c "model=${config[1]}" \
-  -c 'model_provider="codespace_gateway"' \
-  -c 'model_providers.codespace_gateway.name="Codespaces Gateway"' \
-  -c "model_providers.codespace_gateway.base_url=${config[0]}" \
-  -c 'model_providers.codespace_gateway.env_key="CODEX_GATEWAY_TOKEN"' \
-  -c 'model_providers.codespace_gateway.wire_api="responses"' \
-  -c 'model_providers.codespace_gateway.requires_openai_auth=false' \
-  -c 'model_providers.codespace_gateway.supports_websockets=false' \
+  "${provider_args[@]}" \
   -c 'shell_environment_policy.inherit="all"' \
   -c 'shell_environment_policy.ignore_default_excludes=true' \
   -c 'shell_environment_policy.exclude=["CODEX_GATEWAY_TOKEN"]' \

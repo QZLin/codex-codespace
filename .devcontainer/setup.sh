@@ -75,6 +75,7 @@ umask 077
 #   model-id@token:gateway.example.com/v1
 # The URL scheme is optional (HTTPS is assumed). CODEX_CONF is never persisted.
 # Legacy individual variables/config files remain supported as a fallback.
+if [[ "${CODEX_OPENAI:-}" != true ]]; then
 save_base_url=false
 save_model=false
 save_token=false
@@ -155,6 +156,9 @@ fi
 [[ "$save_base_url" == true ]] && write_config base_url "$base_url"
 [[ "$save_model" == true ]] && write_config model "$model"
 [[ "$save_token" == true ]] && write_config token "$token"
+
+fi
+unset CODEX_CONF
 
 log "Installing @openai/codex@${CODEX_VERSION} into ${PREFIX}"
 npm install --global --prefix "$PREFIX" --no-fund --no-audit "@openai/codex@${CODEX_VERSION}"

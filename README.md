@@ -1,32 +1,35 @@
 # codex-codespace
 
-在 GitHub Codespaces 的 Universal 镜像里运行 [Codex CLI](https://github.com/openai/codex)，通过自建或第三方网关使用，无需官方 OpenAI 账号登录。
-
-本地安装器和启动器以 [v1.1 发布脚本](https://github.com/QZLin/codex-codespace/releases/download/v1.1/codex-codespace.sh) 为基准。单脚本由仓库源码构建，不需要在运行时下载本仓库的其他文件。
+在 GitHub Codespaces 的 Universal 镜像里运行 [Codex CLI](https://github.com/openai/codex)，通过自建或第三方网关使用，可选官方 OpenAI 账号登录。
 
 ## 使用
 
-在 GitHub **Settings → Secrets and variables → Codespaces** 中添加 `CODEX_CONF`，授权本仓库访问，格式为：
+在 GitHub **Settings → Secrets and variables → Codespaces** 中添加 `CODEX_CONF`，授权欲使用codespace的仓库访问，格式为：
 
 ```text
 model-id@token:gateway.example.com/v1
 ```
+或在运行脚本前
+```bash
+export CODEX_CONF="modelname-v1.1-alpha@sk-xxx:example.com/v1"
+```
 
 URL 默认使用 HTTPS，也可以填写完整的 `https://gateway.example.com/v1`。Token 只填原值，不加 `Bearer ` 前缀。`CODEX_CONF` 优先于其他配置，并在每次启动时解析，不保存到配置文件。
-
-用本仓库创建 Codespace，`postCreateCommand` 自动安装 Codex CLI；创建完成后运行：
+方法1: 在目标仓库添加本仓库`.devcontainer`的内容后创建Codespace，`postCreateCommand` 自动安装 Codex CLI；创建完成后运行：
 
 ```bash
 codex --version
 codex
 ```
 
-已有 Codespace 可下载最新发布的单脚本进行安装：
+方法2: 直接在目标仓库已有 Codespace 可下载最新发布的单脚本进行安装：
 
 ```bash
-curl -fL https://github.com/QZLin/codex-codespace/releases/latest/download/codex-codespace.sh -o /tmp/codex-codespace.sh
-bash /tmp/codex-codespace.sh
+curl -LsSf https://github.com/QZLin/codex-codespace/releases/latest/download/codex-codespace.sh | bash
 ```
+
+
+### 网关配置
 
 没有设置 `CODEX_CONF` 时，安装器按顺序使用单独的环境变量、已有配置文件、终端交互输入：
 
@@ -36,7 +39,52 @@ bash /tmp/codex-codespace.sh
 | `CODEX_MODEL` | `~/.config/codex-codespace/model` | 完整模型 ID |
 | `CODEX_GATEWAY_TOKEN` | `~/.config/codex-codespace/token` | Token 原值 |
 
-只有交互输入的值会保存到本地，配置目录权限为 `0700`，保存的文件权限为 `0600`。非交互安装（例如 `postCreateCommand`）须预先提供 `CODEX_CONF` 或全部三个单独配置，或者已有配置文件。
+只有交互输入的值会保存到本地，配置目录权限为 `0700`，保存的文件权限为 `0600`。网关模式的非交互安装（例如 `postCreateCommand`）须预先提供 `CODEX_CONF` 或全部三个单独配置，或者已有配置文件。
+
+### OpenAI 官方模式
+
+安装前设置 `CODEX_OPENAI=true`，即可使用 OpenAI 官方 provider。此模式忽略 `CODEX_CONF` 中的站点及 `CODEX_BASE_URL`、`OPENAI_BASE_URL`，跳过网关地址校验和缺参提示；模型和 API key 均可省略。仅值为 `true` 时启用，未设置或设置为其他值时使用网关模式。
+
+使用 Codex 自身的官方认证配置时，无需提供 `CODEX_CONF`：
+
+```bash
+export CODEX_OPENAI=true
+curl -LsSf https://github.com/QZLin/codex-codespace/releases/latest/download/codex-codespace.sh | bash
+codex login
+codex
+```
+
+如果之前设置过网关的 `CODEX_CONF`、`CODEX_MODEL`、`CODEX_GATEWAY_TOKEN`，或保存过模型、Token 配置文件，请清除不再使用的配置；官方模式仍会读取其中的模型和 API key。
+
+使用 API key 并指定模型时：
+
+```bash
+export CODEX_OPENAI=true
+export CODEX_CONF="model-id@sk-xxx"
+codex
+```
+
+`CODEX_CONF` 在官方模式下支持以下形式：
+
+| 示例 | 启动时的行为 |
+| --- | --- |
+| `model-id@sk-xxx` | 设置模型和 API key |
+| `model-id@sk-xxx:example.com/v1` | 设置模型和 API key，忽略站点 |
+| `model-id@` 或 `model-id` | 仅设置模型 |
+| `@sk-xxx` | 仅设置 API key |
+
+非空的 `CODEX_CONF` 优先于单独配置，其中省略的模型或 API key 不会从单独配置中补齐。没有设置 `CODEX_CONF` 时，启动器读取 `CODEX_MODEL`、`CODEX_GATEWAY_TOKEN`，缺少时再读取上表对应的本地配置文件。例如：
+
+```bash
+export CODEX_OPENAI=true
+export CODEX_MODEL="model-id"
+export CODEX_GATEWAY_TOKEN="sk-xxx"
+codex
+```
+
+提供 API key 时，启动器将其用于官方 provider 的 API 认证；未提供时保留 Codex 自身的官方认证配置。模型未提供时保留 Codex 自身的模型配置。
+
+安装器不会保存 `CODEX_OPENAI`，每次启动也需设置它。Codespaces 自动安装时，可在 Codespaces Secrets 中添加 `CODEX_OPENAI`，值为 `true`；需要 API key 或模型时再添加 `CODEX_CONF`。已有安装需先重跑安装脚本以更新启动器。
 
 ## 源码和构建
 
@@ -47,11 +95,13 @@ bash /tmp/codex-codespace.sh
 | `.devcontainer/codex-launch` | 启动器：读取网关配置，传递 provider 和工作区信任参数 |
 | `scripts/build.py` | 把启动器内嵌到安装器，生成独立单脚本 |
 | `.github/workflows/release.yml` | 构建、验证、上传产物，并在推送 tag 后自动发布 |
-| `tests/test_installer.py` | 使用模拟 npm/Codex 验证安装和配置传递 |
+| `tests/test_installer.py` | 从 npm 真实安装 Codex，验证无 API key 的启动和配置校验 |
 
 安装到 `~/.codex-cli/bin/codex` 的是真正的 CLI；`~/.local/bin/codex` 是启动器，不会递归调用自己。安装器会备份已有的非本项目启动器，并在需要时给 `~/.bashrc` 添加 PATH。
 
-本地构建需要 Python 3，验证还需要 Bash 和 Node.js：
+本地构建需要 Python 3，测试还需要 Bash、Node.js、npm 和访问 npm registry 的网络。测试会在临时目录中通过两种安装器安装真实的 `@openai/codex`，运行 `--version`、`--help`、`exec --help` 和 `login status`，验证官方模式下缺参及忽略站点的行为，并检查非法网关配置在安装前被拒绝。测试隔离宿主机的 Codex 配置和 API key，不登录、不发起模型请求，因此不依赖 API key；不验证模型响应或 API 连通性。
+
+运行构建和测试：
 
 ```bash
 python3 scripts/build.py
@@ -69,7 +119,7 @@ python3 scripts/build.py /tmp/codex-codespace.sh
 
 ## 自动发布
 
-分支推送、Pull Request 和手动触发 workflow 都会构建、验证并上传 `codex-codespace` artifact。推送任意 tag 后，构建验证通过才会自动创建同名 GitHub Release，并附带 `codex-codespace.sh` 和自动生成的发布说明。若 Release 已存在，则更新附件，不再因重复创建而失败。
+每次 push（所有分支和 tag）、Pull Request 和手动触发 workflow 都会构建、执行真实 Codex 安装及无 API key 启动测试，成功后上传 `codex-codespace` artifact。推送任意 tag 后，构建验证通过才会自动创建同名 GitHub Release，并附带 `codex-codespace.sh` 和自动生成的发布说明。若 Release 已存在，则更新附件，不再因重复创建而失败。
 
 在 GitHub 界面手动发布 Release（包括预发布，或将草稿发布）也会触发构建：检出该 Release 对应的 tag，验证通过后上传或替换同名脚本附件，保留已有标题和说明。tag 推送和手动发布同时触发时，同一 tag 的发布任务会串行执行。
 
@@ -115,7 +165,7 @@ Codex 中的 shell 继承启动环境，关闭默认的 Token/Secret 名称过�
 
 | 现象 | 处理 |
 | --- | --- |
-| 缺少配置且无法交互输入 | 设置 Codespaces Secret，或在终端手动运行安装器 |
+| 缺少配置且无法交互输入 | 网关模式需设置 Codespaces Secret，或在终端手动运行安装器；官方模式设置 `CODEX_OPENAI=true` |
 | Secret 修改后未生效 | 停止并重新启动 Codespace |
 | Token 校验失败 | 去除 `Bearer ` 前缀，检查内部空白字符 |
 | URL 校验失败 | 使用 HTTPS API 根地址，不含接口路径、查询参数或凭据 |
